@@ -3,10 +3,6 @@
 Pipeline few-shot để phát hiện và theo dõi một đối tượng trong video drone từ một tập ảnh support nhỏ.
 
 <p align="center">
-  <img src="assets/demo_siamese_intro_v5_15s.gif" alt="Demo pipeline few-shot detection and tracking" width="92%">
-</p>
-
-<p align="center">
   <code>YOLOE Visual Prompt</code> · <code>MobileCLIP2 / Siamese Matching</code> · <code>KCF Tracking</code> · <code>JSON + Report + Plot</code>
 </p>
 
