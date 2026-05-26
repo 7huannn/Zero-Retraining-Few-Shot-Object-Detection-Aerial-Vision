@@ -1,30 +1,59 @@
 # Drone Few-shot Detection & Tracking
 
-Pipeline few-shot để định vị và theo dõi một đối tượng trong video drone từ một tập ảnh support nhỏ.
+Pipeline few-shot để phát hiện và theo dõi một đối tượng trong video drone từ một tập ảnh support nhỏ.
 
 <p align="center">
-  <code>YOLOE Visual Prompt</code> · <code>MobileCLIP2/Siamese Matching</code> · <code>KCF Tracking</code> · <code>JSON/Report/Plot</code>
+  <img src="result/final_demo/demo_readme.gif" alt="Demo pipeline few-shot detection and tracking" width="92%">
 </p>
 
-## Tổng Quan
+<p align="center">
+  <code>YOLOE Visual Prompt</code> · <code>MobileCLIP2 / Siamese Matching</code> · <code>KCF Tracking</code> · <code>JSON + Report + Plot</code>
+</p>
+
+## Mục Lục
+
+- [1. Tổng Quan](#1-tổng-quan)
+- [2. Demo](#2-demo)
+- [3. Kiến Trúc Pipeline](#3-kiến-trúc-pipeline)
+- [4. Cấu Trúc Thư Mục](#4-cấu-trúc-thư-mục)
+- [5. Cài Đặt Môi Trường](#5-cài-đặt-môi-trường)
+- [6. Chuẩn Bị Dữ Liệu & Model Weights](#6-chuẩn-bị-dữ-liệu--model-weights)
+- [7. Chạy Nhanh](#7-chạy-nhanh)
+- [8. Chạy Thủ Công](#8-chạy-thủ-công)
+- [9. Cấu Hình Qua Biến Môi Trường](#9-cấu-hình-qua-biến-môi-trường)
+- [10. Đầu Ra](#10-đầu-ra)
+- [11. Siamese Training/Evaluation (Tùy Chọn)](#11-siamese-trainingevaluation-tùy-chọn)
+- [12. Ghi Chú Vận Hành](#12-ghi-chú-vận-hành)
+
+## 1. Tổng Quan
 
 | Thành phần | Mô tả |
 | --- | --- |
 | Input | `object_images/*.jpg|*.png` (support) + `drone_video.mp4` |
-| Output chính | `result/submission*.json` (bbox theo từng video) |
+| Output chính | `result/submission*.json` (bbox theo từng frame/video) |
 | Output phụ | `*_report.txt`, `*_stats.png`, debug frames (nếu bật) |
-| Ý tưởng | 1 pipeline detector/tracker dùng chung, 2 matcher backend có thể hoán đổi |
+| Runtime | 1 pipeline inference dùng chung, hỗ trợ 2 backend matcher có thể hoán đổi |
+
+Pipeline hiện tại thống nhất trên `inference.py` với hai backend matcher:
+- `mobileclip2`
+- `siamese`
 
 <p align="center">
-  <img src="assets/fewshot_input_output_person1.png" alt="Few-shot input support images, drone query frame, and localized output" width="96%">
+  <img src="assets/fewshot_input_output_person1.png" alt="Few-shot input and output example" width="96%">
 </p>
 
-## Pipeline Thực Thi
+## 2. Demo
 
-> Lưu ý: repo hiện có **một pipeline inference thống nhất** (`inference.py`) với **hai backend matcher**: `mobileclip2` và `siamese`.
+- GIF demo chính: `result/final_demo/demo_readme.gif`
+- Một số video demo khác: `result/final_demo/*.mp4`
+
+Nếu GIF không hiển thị trong một số trình xem Markdown cục bộ, mở trực tiếp file:
+- `result/final_demo/demo_readme.gif`
+
+## 3. Kiến Trúc Pipeline
 
 <p align="center">
-  <img src="assets/pipeline.png" alt="Dual matcher pipeline: YOLOE + Visual Prompt with MobileCLIP2 or Siamese, then KCF tracking and output" width="96%">
+  <img src="assets/pipeline.png" alt="Pipeline architecture" width="96%">
 </p>
 
 ```text
@@ -34,71 +63,42 @@ preprocessing.py
   -> preprocessed_data/<split>/dataset_metadata.json
 
 inference.py (shared runtime)
-  1) YOLOE sinh proposals trên từng frame
-  2) Matcher branch (chọn 1):
-       - mobileclip2: embedding similarity qua MobileCLIP2
-       - siamese: embedding similarity qua Siamese checkpoint
-  3) fusion.py gộp score detector + matcher (+ tracker bonus)
+  1) YOLOE sinh proposals theo frame
+  2) Matcher branch (chọn 1): mobileclip2 hoặc siamese
+  3) fuse_scores: detector_score + matcher_score + tracker_bonus
   4) tracker.py / tracker_adapter.py ổn định bbox giữa các lần re-init
-  5) xuất submission JSON + report + plot
+  5) xuất JSON + report + plot
 ```
 
-Flow score cho mỗi proposal:
+Cách tính score cho mỗi proposal:
+1. `detector_score` từ confidence của YOLOE.
+2. `matcher_score` từ backend đã chọn.
+3. `tracker_bonus` nếu proposal overlap với bbox tracker trước đó.
+4. Chuẩn hóa và weighted fusion theo `w_det`, `w_match`.
+5. Gate theo `fused_threshold` và `match_threshold`.
 
-1. `detector_score` từ YOLOE confidence.
-2. `matcher_score` từ backend đã chọn (`mobileclip2` hoặc `siamese`).
-3. Cộng `tracker_bonus` nếu proposal overlap với bbox tracker trước đó.
-4. `fusion.py` chuẩn hóa + weighted fusion theo `w_det` và `w_match`.
-5. Nhận bbox nếu vượt `fused_threshold` và gate bởi `match_threshold`.
-
-## Chế Độ Chạy Matcher
-
-`predict.sh` hỗ trợ 3 mode qua biến `MATCHER`:
-
-| `MATCHER` | Hành vi | File output |
-| --- | --- | --- |
-| `mobileclip2` | Chạy pipeline với matcher MobileCLIP2 | `result/submission.json` |
-| `siamese` | Chạy pipeline với matcher Siamese | `result/submission.json` |
-| `all` hoặc `compare` | Chạy tuần tự cả 2 matcher trên cùng preprocessed data | `result/submission_mobileclip2.json` + `result/submission_siamese.json` |
-
-Với mỗi file JSON ở trên, pipeline cũng sinh thêm:
-
-- `<stem>_report.txt`
-- `<stem>_stats.png`
-
-Ví dụ mode `all` sẽ có:
-
-```text
-result/submission_mobileclip2.json
-result/submission_mobileclip2_report.txt
-result/submission_mobileclip2_stats.png
-result/submission_siamese.json
-result/submission_siamese_report.txt
-result/submission_siamese_stats.png
-```
-
-## Cấu Trúc Repo
+## 4. Cấu Trúc Thư Mục
 
 ```text
 .
-├── assets/                         # Hình minh họa cho README
+├── assets/                         # Ảnh minh họa cho README
+├── configs/demo/                   # Config JSON cho demo/thuyết trình
 ├── data/                           # Dataset local (ignore khỏi git)
+├── docs/                           # Tài liệu và slide
 ├── models/                         # Model weights local (ignore khỏi git)
 ├── preprocessed_data/              # Artifact từ preprocessing
-├── result/                         # Submission, report, plot, debug
-├── configs/demo/                   # Config/demo JSON cho thuyết trình
-├── docs/                           # Slide source + ảnh phục vụ tài liệu
-├── src/pipeline/                   # Core modules (config/detector/matcher/fusion/tracker/utils)
-├── src/apps/                       # App entrypoints (inference/preprocessing/predict)
+├── result/                         # JSON submission, report, plot, demo, debug
+├── siamese/                        # Train/evaluate Siamese verifier
+├── src/pipeline/                   # Core pipeline modules
+├── src/apps/                       # App entrypoints
+├── yoloe/                          # Script hỗ trợ YOLO/YOLOE
 ├── preprocessing.py                # CLI shim -> src/apps/preprocessing.py
 ├── inference.py                    # CLI shim -> src/apps/inference.py
 ├── predict.py                      # CLI shim -> src/apps/predict.py
-├── predict.sh                      # Runner end-to-end
-├── siamese/                        # Train/evaluate Siamese verifier
-└── yoloe/                          # Helper scripts YOLO/YOLOE
+└── predict.sh                      # Runner end-to-end
 ```
 
-## Cài Đặt Môi Trường
+## 5. Cài Đặt Môi Trường
 
 ```bash
 python -m pip install --upgrade pip
@@ -106,7 +106,7 @@ python -m pip install -r requirements.txt
 python check_env.py
 ```
 
-Hoặc:
+Hoặc dùng script:
 
 ```bash
 ./setup_env.sh
@@ -116,15 +116,15 @@ Dependency chính:
 
 | Package | Vai trò |
 | --- | --- |
-| `torch`, `torchvision` | Inference/embedding model |
+| `torch`, `torchvision` | Inference và embedding model |
 | `ultralytics` | YOLO/YOLOE |
 | `opencv-contrib-python` | KCF tracker |
 | `scikit-learn` | Color clustering trong preprocessing |
 | `matplotlib` | Vẽ thống kê detection rate |
 
-## Chuẩn Bị Dữ Liệu & Weights
+## 6. Chuẩn Bị Dữ Liệu & Model Weights
 
-### Layout public test
+### 6.1 Public test layout
 
 ```text
 data/public_test/samples/<SampleID>/
@@ -134,7 +134,7 @@ data/public_test/samples/<SampleID>/
     └── *.png
 ```
 
-### Layout train
+### 6.2 Train layout
 
 ```text
 data/train/
@@ -144,7 +144,7 @@ data/train/
     └── object_images/
 ```
 
-### Weights tối thiểu
+### 6.3 Weights tối thiểu
 
 ```text
 models/
@@ -154,21 +154,21 @@ models/
 └── mobileclip2_image_encoder_fp16.pt
 ```
 
-Nếu chạy `--matcher siamese`, cần thêm checkpoint:
+Nếu chạy matcher `siamese`, cần thêm checkpoint:
 
 ```text
 result/siamese/best.pt
 ```
 
-## Chạy Nhanh
+## 7. Chạy Nhanh
 
-Chạy mặc định (MobileCLIP2):
+Chạy mặc định (`mobileclip2`):
 
 ```bash
 ./predict.sh
 ```
 
-Chạy Siamese:
+Chạy với `siamese` matcher:
 
 ```bash
 MATCHER=siamese ./predict.sh
@@ -186,29 +186,9 @@ Smoke test nhẹ:
 LIMIT_SAMPLES=1 MAX_FRAMES=120 MATCHER=all ./predict.sh
 ```
 
-## Các Biến Cấu Hình Qua `predict.sh`
+## 8. Chạy Thủ Công
 
-| Biến | Mặc định | Ý nghĩa |
-| --- | --- | --- |
-| `MATCHER` | `mobileclip2` | `mobileclip2`, `siamese`, `all`, `compare` |
-| `SIAMESE_CHECKPOINT` | `result/siamese/best.pt` | Checkpoint Siamese |
-| `YOLOE_CONF` | `0.001` | Ngưỡng proposal của detector |
-| `TOP_K` | `24` | Số proposal giữ lại mỗi frame |
-| `FUSED_THRESHOLD` | `0.52` | Ngưỡng nhận bbox sau fusion |
-| `W_DET` | `0.30` | Trọng số detector score |
-| `W_MATCH` | `0.35` | Trọng số matcher score |
-| `MATCH_THRESHOLD` | `0.10` | Ngưỡng gate matcher |
-| `SIMILARITY_ADD_THRESHOLD` | `0.80` | Ngưỡng thêm support mới |
-| `NUM_BACKGROUNDS` | `4` | Số background cho augmentation |
-| `MIN_AUG_SCALE` | `0.04` | Tỉ lệ scale object nhỏ nhất khi augment |
-| `MAX_AUG_SCALE` | `0.20` | Tỉ lệ scale object lớn nhất khi augment |
-| `VPE_IMGSZ` | `640` | Kích thước ảnh cho VPE extractor |
-| `LIMIT_SAMPLES` | `0` | Giới hạn số video (0 = tất cả) |
-| `MAX_FRAMES` | `0` | Giới hạn số frame/video (0 = tất cả) |
-
-## Chạy Thủ Công
-
-### 1) Preprocessing
+### 8.1 Preprocessing
 
 ```bash
 python preprocessing.py \
@@ -222,7 +202,7 @@ python preprocessing.py \
   --vpe-imgsz 640
 ```
 
-### 2) Inference với MobileCLIP2
+### 8.2 Inference với MobileCLIP2
 
 ```bash
 python inference.py \
@@ -232,7 +212,7 @@ python inference.py \
   --clip-encoder-path models/mobileclip2_image_encoder_fp16.pt
 ```
 
-### 3) Inference với Siamese
+### 8.3 Inference với Siamese
 
 ```bash
 python inference.py \
@@ -242,7 +222,7 @@ python inference.py \
   --siamese-checkpoint result/siamese/best.pt
 ```
 
-### 4) Bật debug frames
+### 8.4 Bật debug frames
 
 ```bash
 python inference.py \
@@ -254,7 +234,50 @@ python inference.py \
   --frames-output-dir result/debug_frames
 ```
 
-## Siamese Training/Evaluation (Tùy chọn)
+## 9. Cấu Hình Qua Biến Môi Trường
+
+Các biến dưới đây được `predict.sh` hỗ trợ:
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `MATCHER` | `mobileclip2` | `mobileclip2`, `siamese`, `all`, `compare` |
+| `SIAMESE_CHECKPOINT` | `result/siamese/best.pt` | Checkpoint Siamese |
+| `YOLOE_CONF` | `0.001` | Ngưỡng proposal detector |
+| `TOP_K` | `24` | Số proposal giữ lại mỗi frame |
+| `FUSED_THRESHOLD` | `0.52` | Ngưỡng nhận bbox sau fusion |
+| `W_DET` | `0.30` | Trọng số detector score |
+| `W_MATCH` | `0.35` | Trọng số matcher score |
+| `MATCH_THRESHOLD` | `0.10` | Ngưỡng gate matcher |
+| `SIMILARITY_ADD_THRESHOLD` | `0.80` | Ngưỡng thêm support mới |
+| `NUM_BACKGROUNDS` | `4` | Số background cho augmentation |
+| `MIN_AUG_SCALE` | `0.04` | Tỉ lệ scale object nhỏ nhất khi augment |
+| `MAX_AUG_SCALE` | `0.20` | Tỉ lệ scale object lớn nhất khi augment |
+| `VPE_IMGSZ` | `640` | Kích thước ảnh cho VPE extractor |
+| `LIMIT_SAMPLES` | `0` | Giới hạn số video (0 = tất cả) |
+| `MAX_FRAMES` | `0` | Giới hạn số frame/video (0 = tất cả) |
+
+## 10. Đầu Ra
+
+Khi chạy `MATCHER=mobileclip2` hoặc `MATCHER=siamese`:
+
+```text
+result/submission.json
+result/submission_report.txt
+result/submission_stats.png
+```
+
+Khi chạy `MATCHER=all` hoặc `MATCHER=compare`:
+
+```text
+result/submission_mobileclip2.json
+result/submission_mobileclip2_report.txt
+result/submission_mobileclip2_stats.png
+result/submission_siamese.json
+result/submission_siamese_report.txt
+result/submission_siamese_stats.png
+```
+
+## 11. Siamese Training/Evaluation (Tùy Chọn)
 
 Train lại Siamese verifier:
 
@@ -273,9 +296,9 @@ python siamese/evaluate.py \
   --output result/siamese/evaluation.json
 ```
 
-## Ghi Chú Vận Hành
+## 12. Ghi Chú Vận Hành
 
-- Nếu thiếu `models/yoloe-11l-seg.pt`, `inference.py` sẽ fallback sang `models/yoloe-11s-seg.pt` nếu có.
+- Nếu thiếu `models/yoloe-11l-seg.pt`, pipeline sẽ fallback sang `models/yoloe-11s-seg.pt` nếu có.
 - Tracker ưu tiên backend `kcf`, sau đó fallback `legacy_kcf`.
 - `ml-mobileclip/` là dependency local để load `open_clip` khi chạy matcher `mobileclip2`.
 - `data/`, `models/`, `preprocessed_data/`, `result/` là local artifacts, thường được ignore khỏi git.
