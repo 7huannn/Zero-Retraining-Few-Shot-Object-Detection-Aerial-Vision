@@ -22,6 +22,9 @@ preprocessed_data/*
 # Generated outputs and checkpoints.
 result/*
 !result/.gitkeep
+!result/final_demo/
+result/final_demo/*
+!result/final_demo/demo_readme.gif
 !result/siamese/
 result/siamese/*
 !result/siamese/.gitkeep

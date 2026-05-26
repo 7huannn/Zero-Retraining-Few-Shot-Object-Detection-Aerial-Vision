@@ -41,14 +41,14 @@ Pipeline hiện tại thống nhất trên `inference.py` với hai backend matc
 ## 2. Demo
 
 <p align="center">
-  <img src="assets/demo_siamese_intro_v5_15s.gif" alt="Demo few-shot detection and tracking" width="92%">
+  <img src="result/final_demo/demo_readme.gif" alt="Demo few-shot detection and tracking" width="92%">
 </p>
 
-- GIF demo chính: `assets/demo_siamese_intro_v5_15s.gif`
+- GIF demo chính: `result/final_demo/demo_readme.gif`
 - Một số video demo khác: `result/final_demo/*.mp4`
 
 Nếu GIF không hiển thị trong một số trình xem Markdown cục bộ, mở trực tiếp file:
-- `assets/demo_siamese_intro_v5_15s.gif`
+- `result/final_demo/demo_readme.gif`
 
 ## 3. Kiến Trúc Pipeline
 
