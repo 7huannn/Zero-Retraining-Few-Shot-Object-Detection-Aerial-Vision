@@ -3,7 +3,7 @@
 Pipeline few-shot để phát hiện và theo dõi một đối tượng trong video drone từ một tập ảnh support nhỏ.
 
 <p align="center">
-  <img src="result/final_demo/blackbox_0_siamese_intro_v5_15s.gif" alt="Demo pipeline few-shot detection and tracking" width="92%">
+  <img src="assets/demo_siamese_intro_v5_15s.gif" alt="Demo pipeline few-shot detection and tracking" width="92%">
 </p>
 
 <p align="center">
@@ -45,14 +45,14 @@ Pipeline hiện tại thống nhất trên `inference.py` với hai backend matc
 ## 2. Demo
 
 <p align="center">
-  <img src="result/final_demo/blackbox_0_siamese_intro_v5_15s.gif" alt="Demo few-shot detection and tracking" width="92%">
+  <img src="assets/demo_siamese_intro_v5_15s.gif" alt="Demo few-shot detection and tracking" width="92%">
 </p>
 
-- GIF demo chính: `result/final_demo/blackbox_0_siamese_intro_v5_15s.gif`
+- GIF demo chính: `assets/demo_siamese_intro_v5_15s.gif`
 - Một số video demo khác: `result/final_demo/*.mp4`
 
 Nếu GIF không hiển thị trong một số trình xem Markdown cục bộ, mở trực tiếp file:
-- `result/final_demo/blackbox_0_siamese_intro_v5_15s.gif`
+- `assets/demo_siamese_intro_v5_15s.gif`
 
 ## 3. Kiến Trúc Pipeline
 
