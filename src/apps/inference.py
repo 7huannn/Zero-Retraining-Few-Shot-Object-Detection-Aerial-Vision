@@ -244,7 +244,7 @@ class FewShotDetectionPipeline:
 
     def predict_frame(self, frame: np.ndarray, frame_index: int) -> tuple[list[int] | None, float]:
         """
-        Process single frame: detect, match, track, return bbox + score.
+        Process single frame with strict fused-score gating.
 
         Args:
             frame: Input frame (BGR)
@@ -253,53 +253,33 @@ class FewShotDetectionPipeline:
         Returns:
             Tuple of (bbox_xyxy or None, score)
         """
-        # Try tracking first
-        run_detector = self.tracker is None or self.frames_since_detection >= self.inference_config.tracker_reinit_interval
-
-        if not run_detector and self.tracker is not None:
-            # Use tracker
-            ok, box = self.tracker.update(frame)
-            if ok and box is not None:
-                x, y, w, h = box
-                x1, y1, x2, y2 = max(0, x), max(0, y), min(self.frame_w, x + w), min(self.frame_h, y + h)
-                if x2 > x1 and y2 > y1:
-                    self.frames_since_detection += 1
-                    self.tracker_bbox_return_frames += 1
-                    self.last_fused_score *= 0.995
-                    return [x1, y1, x2, y2], float(np.clip(self.last_fused_score, 0.0, 1.0))
-
-            # Tracker failed, fall through to detector
-            self.tracker = None
-            run_detector = True
-
-        # Run detector
+        # Strict mode: detector+matcher run every frame. Tracker is only used
+        # as temporal context (bonus) and is never returned directly.
         candidates = self.detector.detect(frame)
-        if not candidates:
-            # No candidates, try returning tracker bbox if it exists
-            if self.tracker is not None:
-                ok, box = self.tracker.update(frame)
-                if ok and box is not None:
-                    x, y, w, h = box
-                    x1, y1, x2, y2 = max(0, x), max(0, y), min(self.frame_w, x + w), min(self.frame_h, y + h)
-                    if x2 > x1 and y2 > y1 and not self._should_reset_tracker((x1, y1, x2, y2)):
-                        self.frames_since_detection += 1
-                        self.tracker_bbox_return_frames += 1
-                        self.last_fused_score *= 0.99
-                        return [x1, y1, x2, y2], float(np.clip(self.last_fused_score, 0.0, 1.0))
 
-            self.tracker = None
-            return None, 0.0
-
-        # Score candidates
-        det_scores = normalize_detector_scores([item["conf"] for item in candidates])
-        
         # Get current tracker bbox if available
         tracker_bbox = None
         if self.tracker is not None:
             ok, box = self.tracker.update(frame)
             if ok and box is not None:
                 x, y, w, h = box
-                tracker_bbox = (max(0, x), max(0, y), min(self.frame_w, x + w), min(self.frame_h, y + h))
+                x1 = max(0, x)
+                y1 = max(0, y)
+                x2 = min(self.frame_w, x + w)
+                y2 = min(self.frame_h, y + h)
+                if x2 > x1 and y2 > y1 and not self._should_reset_tracker((x1, y1, x2, y2)):
+                    tracker_bbox = (x1, y1, x2, y2)
+                else:
+                    self.tracker = None
+            else:
+                self.tracker = None
+
+        if not candidates:
+            self.tracker = None
+            return None, 0.0
+
+        # Score candidates
+        det_scores = normalize_detector_scores([item["conf"] for item in candidates])
 
         scored_candidates: list[dict[str, Any]] = []
         for candidate, det_score in zip(candidates, det_scores):
@@ -308,13 +288,6 @@ class FewShotDetectionPipeline:
                 scored_candidates.append(scored)
 
         if not scored_candidates:
-            # No valid candidates after scoring
-            if tracker_bbox is not None and not self._should_reset_tracker(tracker_bbox):
-                self.frames_since_detection += 1
-                self.tracker_bbox_return_frames += 1
-                self.last_fused_score *= 0.99
-                return list(tracker_bbox), float(np.clip(self.last_fused_score, 0.0, 1.0))
-
             self.tracker = None
             return None, 0.0
 
@@ -352,13 +325,6 @@ class FewShotDetectionPipeline:
             )
             self._update_reference_cache(best)
             return list(best["candidate"]["xyxy"]), float(best["fused_score"])
-
-        # No good detection, fall back to tracker
-        if tracker_bbox is not None and not self._should_reset_tracker(tracker_bbox):
-            self.frames_since_detection += 1
-            self.tracker_bbox_return_frames += 1
-            self.last_fused_score *= 0.99
-            return list(tracker_bbox), float(np.clip(self.last_fused_score, 0.0, 1.0))
 
         self.tracker = None
         return None, 0.0
