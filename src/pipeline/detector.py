@@ -1,94 +1,64 @@
-"""YOLOE detector with visual prompt engineering for few-shot detection."""
+"""YOLOE detector driven by a visual prompt built from synthetic drone views."""
 
 from __future__ import annotations
 
-from typing import Any
+import random
 
-import cv2
 import numpy as np
 import torch
+import torch.nn.functional as F
 from ultralytics import YOLOE
+from ultralytics.models.yolo.yoloe import YOLOEVPSegPredictor
+
+from .config import PipelineConfig
+from .support import Cutout, paste
 
 
 class YOLOEDetector:
-    """YOLOE detection module with visual prompt support."""
+    """Proposal generator for one target."""
 
-    def __init__(
-        self,
-        model_path: str,
-        conf_threshold: float = 0.001,
-        top_k_proposals: int = 24,
-        device: str | None = None,
-    ) -> None:
+    def __init__(self, config: PipelineConfig) -> None:
+        self.config = config
+        self.model: YOLOE | None = None
+
+    def set_target(self, cutouts: list[Cutout], backgrounds: list[np.ndarray]) -> None:
+        """Build the prompt embedding and load it in a fresh model.
+
+        Fresh models on purpose: ultralytics fuses a model on its first prediction, and
+        `YOLOE.set_classes` silently ignores new embeddings when the class name is unchanged.
+        Reusing one instance therefore keeps the prompt of the previous video.
         """
-        Initialize YOLOE detector.
+        cfg, rng = self.config, random.Random(self.config.seed)
+        prompter = YOLOE(cfg.yoloe_weights).to(cfg.device)
+        embeddings = []
+        for background in backgrounds:
+            image = background.copy()
+            boxes = [paste(image, c, rng.uniform(*cfg.prompt_size_px), rng) for c in cutouts]
+            embeddings.append(F.normalize(self._embed(prompter, image, boxes), dim=-1))
+        del prompter
 
-        Args:
-            model_path: Path to YOLOE model weights
-            conf_threshold: Detection confidence threshold
-            top_k_proposals: Maximum number of candidate proposals per frame
-            device: torch device (default: auto-detect)
-        """
-        self.conf_threshold = conf_threshold
-        self.top_k_proposals = top_k_proposals
-        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.model = YOLOE(model_path)
-        self.model.predictor = None
-        self.class_name: str | None = None
-        self.initial_vpe: torch.Tensor | None = None
+        self.model = YOLOE(cfg.yoloe_weights).to(cfg.device)
+        self.model.model.set_classes(["target"], torch.cat(embeddings).mean(0, keepdim=True))
 
-    def set_visual_prompt(self, class_name: str, initial_vpe: torch.Tensor) -> None:
-        """
-        Configure detector with visual prompt for a specific class.
-
-        Args:
-            class_name: Name of the target object class
-            initial_vpe: Visual prompt embedding tensor for the class
-        """
-        self.class_name = class_name
-        self.initial_vpe = initial_vpe
-        self.model.set_classes([class_name], initial_vpe)
-        self.model.predictor = None
-
-    def detect(self, frame: np.ndarray) -> list[dict[str, Any]]:
-        """
-        Run detection on a single frame.
-
-        Args:
-            frame: Input image (BGR, numpy array)
-
-        Returns:
-            List of detections with keys: xyxy, xywh, conf, mask
-        """
-        if self.initial_vpe is None:
-            raise RuntimeError("Visual prompt not set. Call set_visual_prompt() first.")
-
-        results = self.model(
-            frame,
-            save=False,
-            conf=self.conf_threshold,
-            verbose=False,
-            retina_masks=True,
+    def _embed(self, model: YOLOE, image: np.ndarray, boxes: list[tuple[int, int, int, int]]) -> torch.Tensor:
+        predictor = YOLOEVPSegPredictor(
+            overrides={
+                "task": "segment", "mode": "predict", "save": False, "verbose": False,
+                "batch": 1, "device": self.config.device, "imgsz": self.config.imgsz,
+            },
+            _callbacks=model.callbacks,
         )
+        model.model.model[-1].nc = 1
+        model.model.names = ["target"]
+        predictor.set_prompts({"bboxes": np.array(boxes, np.float32), "cls": np.zeros(len(boxes), np.int32)})
+        predictor.setup_model(model=model.model)
+        return predictor.get_vpe(image)
 
-        result = results[0]
-        detections: list[dict[str, Any]] = []
-
-        if not result.boxes:
-            return detections
-
-        has_masks = result.masks is not None and result.masks.data is not None
-        for idx in range(len(result.boxes)):
-            xyxy = tuple(map(int, result.boxes.xyxy[idx].cpu().numpy()))
-            x1, y1, x2, y2 = xyxy
-            detections.append(
-                {
-                    "xyxy": xyxy,
-                    "xywh": (x1, y1, max(1, x2 - x1), max(1, y2 - y1)),
-                    "conf": float(result.boxes.conf[idx].cpu().numpy()),
-                    "mask": result.masks.data[idx].cpu().numpy() if has_masks else None,
-                }
-            )
-
-        detections.sort(key=lambda item: item["conf"], reverse=True)
-        return detections[: self.top_k_proposals]
+    def detect(self, frames: list[np.ndarray]) -> list[np.ndarray]:
+        """Return one [N, 5] array (x1, y1, x2, y2, conf) per frame, best first."""
+        cfg = self.config
+        results = self.model.predict(
+            frames, imgsz=cfg.imgsz, conf=cfg.det_conf, iou=0.6, max_det=cfg.top_k,
+            half=cfg.device != "cpu", device=cfg.device, verbose=False, save=False,
+        )
+        return [r.boxes.data[:, :5].float().cpu().numpy() for r in results]
