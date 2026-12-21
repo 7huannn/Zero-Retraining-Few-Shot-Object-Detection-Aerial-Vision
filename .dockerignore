@@ -8,3 +8,10 @@ result
 logs
 docs
 **/__pycache__
+
+# Secrets and local settings never belong in an image.
+**/.env*
+**/*.pem
+**/*.key
+**/.claude
+**/.vscode
