@@ -13,6 +13,9 @@ COPY scripts/download_weights.py scripts/
 RUN python scripts/download_weights.py \
  && python -c "import open_clip; open_clip.create_model('MobileCLIP2-S0', pretrained='dfndr2b')"
 
-COPY . .
+# Listed one by one, so stray local files (.env, notes, keys) cannot end up in the image.
+COPY predict.py stream.py evaluate.py ./
+COPY src/ src/
+COPY scripts/ scripts/
 ENTRYPOINT ["python"]
 CMD ["stream.py", "--help"]
