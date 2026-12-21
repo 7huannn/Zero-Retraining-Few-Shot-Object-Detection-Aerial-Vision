@@ -1,304 +1,103 @@
-# Drone Few-shot Detection & Tracking
+# Few-shot Object Detection & Tracking từ Drone
 
-Pipeline few-shot để phát hiện và theo dõi một đối tượng trong video drone từ một tập ảnh support nhỏ.
+Đưa vào khoảng 3 ảnh chụp một đồ vật, hệ thống tìm và bám đồ vật đó trong video drone. Không cần train lại cho vật mới, kể cả khi vật chỉ rộng vài chục pixel.
 
-<p align="center">
-  <code>YOLOE Visual Prompt</code> · <code>MobileCLIP2 / Siamese Matching</code> · <code>KCF Tracking</code> · <code>JSON + Report + Plot</code>
-</p>
+<p align="center"><img src="result/final_demo/demo_readme.gif" alt="Demo: áo phao, thùng carton và hộp đen được tìm thấy trong video drone" width="80%"></p>
 
-## Mục Lục
+Góc trái là ảnh mẫu, góc phải là vùng phát hiện được phóng to. Ba vật trong demo thuộc tập public test, không nằm trong dữ liệu dùng để chỉnh tham số.
 
-- [1. Tổng Quan](#1-tổng-quan)
-- [2. Demo](#2-demo)
-- [3. Kiến Trúc Pipeline](#3-kiến-trúc-pipeline)
-- [4. Cấu Trúc Thư Mục](#4-cấu-trúc-thư-mục)
-- [5. Cài Đặt Môi Trường](#5-cài-đặt-môi-trường)
-- [6. Chuẩn Bị Dữ Liệu & Model Weights](#6-chuẩn-bị-dữ-liệu--model-weights)
-- [7. Chạy Nhanh](#7-chạy-nhanh)
-- [8. Chạy Thủ Công](#8-chạy-thủ-công)
-- [9. Cấu Hình Qua Biến Môi Trường](#9-cấu-hình-qua-biến-môi-trường)
-- [10. Đầu Ra](#10-đầu-ra)
-- [11. Siamese Training/Evaluation (Tùy Chọn)](#11-siamese-trainingevaluation-tùy-chọn)
-- [12. Ghi Chú Vận Hành](#12-ghi-chú-vận-hành)
+## Kết quả
 
-## 1. Tổng Quan
+Đo trên 14 video có nhãn (7 lớp vật thể, mọi khung hình):
 
-| Thành phần | Mô tả |
-| --- | --- |
-| Input | `object_images/*.jpg|*.png` (support) + `drone_video.mp4` |
-| Output chính | `result/submission*.json` (bbox theo từng frame/video) |
-| Output phụ | `*_report.txt`, `*_stats.png`, debug frames (nếu bật) |
-| Runtime | 1 pipeline inference dùng chung, hỗ trợ 2 backend matcher có thể hoán đổi |
+| | ST-IoU | Recall | Precision | Báo nhầm |
+| --- | --- | --- | --- | --- |
+| Bản cũ (YOLOE + KCF) | 0,167 | 0,374 | 0,313 | 20,3% |
+| **Offline** (`predict.py`) | **0,687** | 0,904 | 0,932 | 1,5% |
+| **Realtime** (`stream.py`) | **0,581** | 0,784 | 0,876 | 3,3% |
 
-Pipeline hiện tại thống nhất trên `inference.py` với hai backend matcher:
-- `mobileclip2`
-- `siamese`
+- **ST-IoU**: tổng IoU chia cho số khung hình có nhãn hoặc có dự đoán. Recall và precision tính ở IoU ≥ 0,3. Báo nhầm là tỉ lệ khung hình không có vật nhưng vẫn vẽ hộp.
+- **Trên lớp vật thể chưa thấy**: ST-IoU là **0,660** (offline) và **0,560** (realtime). Bảng trên hơi cao hơn vì tham số được chỉnh trên chính 14 video này; hai số ở đây được đo bằng cách chỉnh lại từ đầu trên 6 lớp rồi chấm lớp còn lại (`scripts/cross_validate.py`).
+- **Bản cũ** được đo trên mỗi khung hình thứ 75 và không có điểm cộng từ tracker, nên chỉ để tham khảo.
+- **Số realtime trong bảng** tính từ đặc trưng đã lưu, chỉ dùng các khung hình quá khứ. Chạy `stream.py` thật trên 4 video đầy đủ cho kết quả tương đương (0,604 so với 0,611).
+- **Tốc độ**: khoảng 60 fps, độ trễ p95 65 ms ở 1024×576 trên RTX 4060 Laptop 8 GB. Video gốc là 25 fps.
 
-<p align="center">
-  <img src="assets/fewshot_input_output_person1.png" alt="Few-shot input and output example" width="96%">
-</p>
+## Cách hoạt động
 
-## 2. Demo
+<p align="center"><img src="assets/pipeline.svg" alt="Sơ đồ pipeline" width="96%"></p>
 
-<p align="center">
-  <img src="result/final_demo/demo_readme.gif" alt="Demo few-shot detection and tracking" width="92%">
-</p>
+1. **Tách vật khỏi ảnh mẫu** bằng BiRefNet, rồi dán vào khung hình của video ở cỡ 20–70 px. Nhờ vậy ảnh mẫu trông giống vật khi nhìn từ drone.
+2. **Tìm ứng viên** bằng YOLOE với visual prompt, ở độ phân giải 1280 px, cứ 5 khung hình một lần.
+3. **So ứng viên với ảnh mẫu** bằng MobileCLIP2.
+4. **Bù chuyển động camera** bằng optical flow, để nối các phát hiện thành track ngay cả khi vật rất nhỏ.
+5. **Chấp nhận hoặc loại cả track** thay vì từng khung hình. Bước này loại phần lớn báo nhầm lẻ tẻ.
 
-- GIF demo chính: `result/final_demo/demo_readme.gif`
-- Một số video demo khác: `result/final_demo/*.mp4`
+## Cài đặt
 
-Nếu GIF không hiển thị trong một số trình xem Markdown cục bộ, mở trực tiếp file:
-- `result/final_demo/demo_readme.gif`
-
-## 3. Kiến Trúc Pipeline
-
-<p align="center">
-  <img src="assets/pipeline.png" alt="Pipeline architecture" width="96%">
-</p>
-
-```text
-preprocessing.py
-  -> preprocessed_data/<split>/<SampleID>/initial_vpe.pt
-  -> preprocessed_data/<split>/<SampleID>/reference_crops.npy
-  -> preprocessed_data/<split>/dataset_metadata.json
-
-inference.py (shared runtime)
-  1) YOLOE sinh proposals theo frame
-  2) Matcher branch (chọn 1): mobileclip2 hoặc siamese
-  3) fuse_scores: detector_score + matcher_score + tracker_bonus
-  4) tracker.py / tracker_adapter.py ổn định bbox giữa các lần re-init
-  5) xuất JSON + report + plot
-```
-
-Cách tính score cho mỗi proposal:
-1. `detector_score` từ confidence của YOLOE.
-2. `matcher_score` từ backend đã chọn.
-3. `tracker_bonus` nếu proposal overlap với bbox tracker trước đó.
-4. Chuẩn hóa và weighted fusion theo `w_det`, `w_match`.
-5. Gate theo `fused_threshold` và `match_threshold`.
-
-## 4. Cấu Trúc Thư Mục
-
-```text
-.
-├── assets/                         # Ảnh minh họa cho README
-├── configs/demo/                   # Config JSON cho demo/thuyết trình
-├── data/                           # Dataset local (ignore khỏi git)
-├── docs/                           # Tài liệu và slide
-├── models/                         # Model weights local (ignore khỏi git)
-├── preprocessed_data/              # Artifact từ preprocessing
-├── result/                         # JSON submission, report, plot, demo, debug
-├── siamese/                        # Train/evaluate Siamese verifier
-├── src/pipeline/                   # Core pipeline modules
-├── src/apps/                       # App entrypoints
-├── yoloe/                          # Script hỗ trợ YOLO/YOLOE
-├── preprocessing.py                # CLI shim -> src/apps/preprocessing.py
-├── inference.py                    # CLI shim -> src/apps/inference.py
-├── predict.py                      # CLI shim -> src/apps/predict.py
-└── predict.sh                      # Runner end-to-end
-```
-
-## 5. Cài Đặt Môi Trường
+Đã thử trên Python 3.12 và 3.13. Nên có GPU NVIDIA và khoảng 8 GB RAM trống.
 
 ```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python check_env.py
+pip install -r requirements.txt
+python scripts/download_weights.py
 ```
 
-Hoặc dùng script:
+Hoặc dùng Docker (cần NVIDIA Container Toolkit để chạy GPU):
 
 ```bash
-./setup_env.sh
+docker build -t fewshot-drone .
+docker run --gpus all -v "$PWD/data:/app/data" -v "$PWD/result:/app/result" fewshot-drone \
+  stream.py data/video.mp4 --support data/support --output result/out.mp4
 ```
 
-Dependency chính:
+## Sử dụng
 
-| Package | Vai trò |
-| --- | --- |
-| `torch`, `torchvision` | Inference và embedding model |
-| `ultralytics` | YOLO/YOLOE |
-| `opencv-contrib-python` | KCF tracker |
-| `scikit-learn` | Color clustering trong preprocessing |
-| `matplotlib` | Vẽ thống kê detection rate |
+**Realtime**, với file video, số thứ tự webcam hoặc địa chỉ RTSP:
 
-## 6. Chuẩn Bị Dữ Liệu & Model Weights
+```bash
+python stream.py video.mp4 --support anh_mau/ --output result/out.mp4
+python stream.py 0 --support anh_mau/ --show
+```
 
-### 6.1 Public test layout
+**Offline**, chính xác hơn vì xem được cả video:
+
+```bash
+python predict.py --dataset data/public_test --output result/submission.json
+```
 
 ```text
 data/public_test/samples/<SampleID>/
 ├── drone_video.mp4
-└── object_images/
-    ├── *.jpg
-    └── *.png
+└── object_images/*.jpg
 ```
 
-### 6.2 Train layout
+Đặc trưng của mỗi video được lưu trong `preprocessed_data/`, nên lần chạy sau chỉ mất vài giây.
 
-```text
-data/train/
-├── annotations/annotations.json
-└── samples/<SampleID>/
-    ├── drone_video.mp4
-    └── object_images/
-```
-
-### 6.3 Weights tối thiểu
-
-```text
-models/
-├── yolov8n.pt
-├── yoloe-11l-seg.pt
-├── yoloe-11s-seg.pt                  # fallback nếu thiếu 11l
-└── mobileclip2_image_encoder_fp16.pt
-```
-
-Nếu chạy matcher `siamese`, cần thêm checkpoint:
-
-```text
-result/siamese/best.pt
-```
-
-## 7. Chạy Nhanh
-
-Chạy mặc định (`mobileclip2`):
+**Chấm điểm** trên tập có nhãn (chạy `predict.py --dataset data/train` trước):
 
 ```bash
-./predict.sh
+python evaluate.py            # offline
+python evaluate.py --causal   # realtime
 ```
 
-Chạy với `siamese` matcher:
+**Test**, không cần GPU hay weights: `python -m pytest tests`
+
+## Train thêm detector (tùy chọn)
+
+`training/` tạo dữ liệu few-shot tổng hợp: vật từ COCO được dán lên ảnh drone VisDrone. 14 video có nhãn không được dùng để train, chỉ để kiểm tra. Kết quả ở trên dùng weights gốc, chưa train thêm.
 
 ```bash
-MATCHER=siamese ./predict.sh
+python -m training.prepare_data --help
+python -m training.train --help
+sbatch repo/training/job.slurm   # trên cụm Slurm
 ```
 
-Chạy so sánh cả hai matcher trên cùng dữ liệu:
+## Hạn chế
 
-```bash
-MATCHER=all ./predict.sh
-```
+- Vật giống mẫu khi nhìn từ xa vẫn gây nhầm. Ví dụ, túi nilon ánh bạc bị nhận thành bình nước (`WaterBottle_0`, ST-IoU 0,438).
+- Bù chuyển động camera giả định vật gần như đứng yên trên mặt đất. Vật di chuyển nhanh chưa được kiểm tra.
+- Chế độ realtime bỏ lỡ vài khung hình đầu mỗi lần vật xuất hiện, vì cần ít nhất 2 lần phát hiện để xác nhận.
+- Webcam và RTSP dùng chung mã với file video nhưng chưa được thử trên thiết bị thật.
 
-Smoke test nhẹ:
+## Giấy phép của thành phần bên ngoài
 
-```bash
-LIMIT_SAMPLES=1 MAX_FRAMES=120 MATCHER=all ./predict.sh
-```
-
-## 8. Chạy Thủ Công
-
-### 8.1 Preprocessing
-
-```bash
-python preprocessing.py \
-  --dataset data/public_test \
-  --output-dir preprocessed_data/public_test \
-  --yoloe-weights models/yoloe-11l-seg.pt \
-  --yolov8-weights models/yolov8n.pt \
-  --num-backgrounds 4 \
-  --min-aug-scale 0.04 \
-  --max-aug-scale 0.20 \
-  --vpe-imgsz 640
-```
-
-### 8.2 Inference với MobileCLIP2
-
-```bash
-python inference.py \
-  --preprocessed-dir preprocessed_data/public_test \
-  --output-json result/submission_mobileclip2.json \
-  --matcher mobileclip2 \
-  --clip-encoder-path models/mobileclip2_image_encoder_fp16.pt
-```
-
-### 8.3 Inference với Siamese
-
-```bash
-python inference.py \
-  --preprocessed-dir preprocessed_data/public_test \
-  --output-json result/submission_siamese.json \
-  --matcher siamese \
-  --siamese-checkpoint result/siamese/best.pt
-```
-
-### 8.4 Bật debug frames
-
-```bash
-python inference.py \
-  --preprocessed-dir preprocessed_data/public_test \
-  --output-json result/debug_subset.json \
-  --limit-videos 1 \
-  --max-frames 1200 \
-  --save-frames \
-  --frames-output-dir result/debug_frames
-```
-
-## 9. Cấu Hình Qua Biến Môi Trường
-
-Các biến dưới đây được `predict.sh` hỗ trợ:
-
-| Biến | Mặc định | Ý nghĩa |
-| --- | --- | --- |
-| `MATCHER` | `mobileclip2` | `mobileclip2`, `siamese`, `all`, `compare` |
-| `SIAMESE_CHECKPOINT` | `result/siamese/best.pt` | Checkpoint Siamese |
-| `YOLOE_CONF` | `0.001` | Ngưỡng proposal detector |
-| `TOP_K` | `24` | Số proposal giữ lại mỗi frame |
-| `FUSED_THRESHOLD` | `0.52` | Ngưỡng nhận bbox sau fusion |
-| `W_DET` | `0.30` | Trọng số detector score |
-| `W_MATCH` | `0.35` | Trọng số matcher score |
-| `MATCH_THRESHOLD` | `0.10` | Ngưỡng gate matcher |
-| `SIMILARITY_ADD_THRESHOLD` | `0.80` | Ngưỡng thêm support mới |
-| `NUM_BACKGROUNDS` | `4` | Số background cho augmentation |
-| `MIN_AUG_SCALE` | `0.04` | Tỉ lệ scale object nhỏ nhất khi augment |
-| `MAX_AUG_SCALE` | `0.20` | Tỉ lệ scale object lớn nhất khi augment |
-| `VPE_IMGSZ` | `640` | Kích thước ảnh cho VPE extractor |
-| `LIMIT_SAMPLES` | `0` | Giới hạn số video (0 = tất cả) |
-| `MAX_FRAMES` | `0` | Giới hạn số frame/video (0 = tất cả) |
-
-## 10. Đầu Ra
-
-Khi chạy `MATCHER=mobileclip2` hoặc `MATCHER=siamese`:
-
-```text
-result/submission.json
-result/submission_report.txt
-result/submission_stats.png
-```
-
-Khi chạy `MATCHER=all` hoặc `MATCHER=compare`:
-
-```text
-result/submission_mobileclip2.json
-result/submission_mobileclip2_report.txt
-result/submission_mobileclip2_stats.png
-result/submission_siamese.json
-result/submission_siamese_report.txt
-result/submission_siamese_stats.png
-```
-
-## 11. Siamese Training/Evaluation (Tùy Chọn)
-
-Train lại Siamese verifier:
-
-```bash
-python siamese/train.py \
-  --config siamese/train_config.yaml \
-  --force-rebuild-cache
-```
-
-Evaluate checkpoint:
-
-```bash
-python siamese/evaluate.py \
-  --checkpoint result/siamese/best.pt \
-  --config siamese/train_config.yaml \
-  --output result/siamese/evaluation.json
-```
-
-## 12. Ghi Chú Vận Hành
-
-- Nếu thiếu `models/yoloe-11l-seg.pt`, pipeline sẽ fallback sang `models/yoloe-11s-seg.pt` nếu có.
-- Tracker ưu tiên backend `kcf`, sau đó fallback `legacy_kcf`.
-- `ml-mobileclip/` là dependency local để load `open_clip` khi chạy matcher `mobileclip2`.
-- `data/`, `models/`, `preprocessed_data/`, `result/` là local artifacts, thường được ignore khỏi git.
+Ultralytics YOLOE dùng AGPL-3.0. MobileCLIP2, COCO và VisDrone có điều khoản riêng. Hãy kiểm tra các giấy phép này trước khi dùng cho mục đích thương mại.
