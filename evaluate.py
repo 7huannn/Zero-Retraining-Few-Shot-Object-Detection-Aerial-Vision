@@ -53,7 +53,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--annotations", default="data/train/annotations/annotations.json")
     parser.add_argument("--submission", help="Score this JSON; default: re-track the cached features")
-    parser.add_argument("--features", type=Path, default=Path("preprocessed_data/train"))
+    parser.add_argument("--features", type=Path, default=Path("preprocessed_data/train"), help="Use features extracted with --detect-every 2 for --causal")
     parser.add_argument("--causal", action="store_true", help="Track the features like stream.py, past frames only")
     args = parser.parse_args()
     if args.causal and args.submission:

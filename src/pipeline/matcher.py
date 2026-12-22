@@ -29,13 +29,13 @@ class MobileCLIP2Matcher:
     """Cosine similarity against support views rendered at drone scale."""
 
     INPUT_SIZE = 256
-    BATCH = 32
 
-    def __init__(self, config: PipelineConfig) -> None:
+    def __init__(self, config: PipelineConfig, batch: int = 32) -> None:
+        """`batch`: crops per GPU call; short calls are padded, so match it to the usual number of crops."""
         import open_clip
         from timm.utils.model import reparameterize_model
 
-        self.config = config
+        self.config, self.batch = config, batch
         self.dtype = torch.float32 if config.device == "cpu" else torch.float16
         model = open_clip.create_model_and_transforms("MobileCLIP2-S0", pretrained=config.clip_weights)[0]
         self.encoder = reparameterize_model(model.visual.eval()).to(config.device, self.dtype).eval()
@@ -49,9 +49,9 @@ class MobileCLIP2Matcher:
         re-tunes every convolution (~4 s) each time a new batch size shows up.
         """
         outputs = []
-        for start in range(0, len(crops), self.BATCH):
-            chunk = np.stack(crops[start : start + self.BATCH])
-            batch = np.zeros((self.BATCH, *chunk.shape[1:]), np.uint8)
+        for start in range(0, len(crops), self.batch):
+            chunk = np.stack(crops[start : start + self.batch])
+            batch = np.zeros((self.batch, *chunk.shape[1:]), np.uint8)
             batch[: len(chunk)] = chunk
             tensor = torch.from_numpy(batch).to(self.config.device)[..., [2, 1, 0]].permute(0, 3, 1, 2)
             features = self.encoder(tensor.to(self.dtype) / 255.0)[: len(chunk)]

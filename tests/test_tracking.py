@@ -1,5 +1,7 @@
 """CPU-only tests of the decision logic on synthetic data (no weights needed)."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -11,6 +13,7 @@ from src.pipeline.motion import CameraMotion, warp_box
 from src.pipeline.tracker import track_video, track_video_causal
 
 CONFIG = PipelineConfig(device="cpu")
+REALTIME = PipelineConfig.realtime(device="cpu", detect_every=5, max_gap=5)  # the rows below are 5 frames apart
 TARGET, OTHER = np.eye(8, dtype=np.float32)[0], np.eye(8, dtype=np.float32)[1]
 
 
@@ -55,8 +58,7 @@ def test_weaker_lookalike_does_not_steal_the_target():
 
 def test_realtime_mode_never_uses_future_frames():
     rows = [(f, target_box(f), 0.6, 0.8, TARGET) for f in range(20, 80, 5)]
-    config = PipelineConfig.realtime(device="cpu")
-    full, cut = track_video_causal(make(rows), config), track_video_causal(make(rows[:6], frames=46), config)
+    full, cut = track_video_causal(make(rows), REALTIME), track_video_causal(make(rows[:6], frames=46), REALTIME)
     assert min(full) == 25  # silent until min_hits detections agree
     assert {f: full[f][1] for f in full if f < 46} == {f: cut[f][1] for f in cut}
 
@@ -64,8 +66,17 @@ def test_realtime_mode_never_uses_future_frames():
 def test_realtime_mode_ignores_a_weaker_lookalike():
     rows = [(f, target_box(f), 0.6, 0.8, TARGET) for f in range(0, 40, 5)]
     rows += [(f, target_box(f) + [300, 100, 300, 100], 0.05, 0.6, OTHER) for f in range(0, 100, 5)]
-    result = track_video_causal(make(rows), PipelineConfig.realtime(device="cpu"))
+    result = track_video_causal(make(rows), REALTIME)
     assert result and all(box[0] < 100 + 2 * frame + 5 for frame, (box, _) in result.items())
+
+
+def test_realtime_threshold_follows_the_background():
+    target = [(f, target_box(f), 0.6, 0.62, TARGET) for f in range(300, 360, 5)]
+    clutter = [(f, np.array([500.0, 60, 520, 80]) + 40 * (f % 3), 0.5, 0.55, OTHER) for f in range(0, 300, 5)]
+    config = replace(REALTIME, match_weight=30.0, clutter_weight=1.0, accept_score=18.0, accept_margin=50.0)
+    # Target scores 19.5. The bar is 18 on plain ground and 20.5 once the clutter (16.5) is known.
+    assert track_video_causal(make(target, frames=400, pan=2.0), config)
+    assert not track_video_causal(make(target + clutter, frames=400, pan=2.0), config)
 
 
 def test_no_proposal_at_all():

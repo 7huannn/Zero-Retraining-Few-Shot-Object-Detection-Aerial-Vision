@@ -19,7 +19,7 @@
   </g>
   <g fill="#475569" font-size="12.5" text-anchor="middle">
     <text x="105" y="92">about 3 images</text><text x="335" y="92">removes the background</text><text x="575" y="92">pasted at 20–70 px</text>
-    <text x="105" y="262">any length, or live</text><text x="335" y="212">1280 px, every 5th frame</text><text x="575" y="212">similarity to the target</text>
+    <text x="105" y="262">any length, or live</text><text x="335" y="212">1280 px, every 2–5 frames</text><text x="575" y="212">similarity to the target</text>
     <text x="335" y="297">every frame, on CPU</text><text x="800" y="212">whole track accepted</text><text x="995" y="212">per frame</text>
   </g>
 </svg>

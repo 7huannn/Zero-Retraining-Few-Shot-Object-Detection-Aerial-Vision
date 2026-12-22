@@ -41,14 +41,18 @@ class PipelineConfig:
     accept_margin: float = 5.0
     extend: int = 8
 
+    # Causal decision (stream.py only)
+    clutter_weight: float = 0.0  # how much accept_score follows the background
+    clutter_level: float = 14.0  # assumed until the background has been seen; high, so the start is strict
+
     seed: int = 42
 
     @classmethod
     def realtime(cls, **overrides) -> PipelineConfig:
         """Stricter values for stream.py, which cannot look at the rest of the video."""
         values = {
-            "start_score": 10.0, "link_threshold": 0.4, "max_gap": 5, "min_hits": 2,
-            "self_weight": 3.0, "accept_score": 16.0, "accept_margin": 8.0,
+            "detect_every": 2, "match_weight": 20.0, "start_score": 0.0, "link_threshold": 0.4, "max_gap": 4,
+            "min_hits": 2, "accept_score": 16.0, "accept_margin": 8.0, "clutter_weight": 0.75,
         }
         return cls(**(values | overrides))
 

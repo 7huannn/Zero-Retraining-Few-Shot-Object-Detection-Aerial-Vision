@@ -8,6 +8,7 @@ of one frame at a time.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -84,6 +85,7 @@ class Linker:
         self.config = config
         self.active: list[Track] = []
         self.finished: list[Track] = []
+        self.latest: list[tuple[Track | None, float]] = []  # last detections, best first, with their track
 
     def move(self, frame: int, matrix: np.ndarray) -> None:
         """Carry every active track to `frame`; close the ones that left or went stale."""
@@ -101,6 +103,7 @@ class Linker:
 
     def associate(self, frame: int, det: np.ndarray, embedding: np.ndarray) -> None:
         """Attach proposals to the closest tracks, strongest proposal first."""
+        self.latest = []
         if not len(det):
             return
         scores = proposal_scores(det, self.config)
@@ -117,26 +120,44 @@ class Linker:
                 track = Track()
                 self.active.append(track)
             else:
+                self.latest.append((None, float(scores[i])))
                 continue
+            self.latest.append((track, float(scores[i])))
             track.add(frame, det[i, :4].astype(float), float(scores[i]), embedding[i])
+
 
 
 class CausalSelector:
     """Pick the target among active tracks from past frames only.
 
     Remembers the strongest track seen so far: later tracks must score close to it and look like
-    it, which is what rejects look-alikes once the real target has been seen.
+    it, which is what rejects look-alikes once the real target has been seen. The acceptance score
+    follows the background: a scene full of target-like clutter needs more evidence than plain grass.
     """
 
     def __init__(self, config: PipelineConfig) -> None:
         self.config = config
         self.peak = -np.inf
         self.reference: np.ndarray | None = None
+        self.chosen: Track | None = None  # track reported on the previous frame
+        self.level = config.clutter_level
+        self.clutter: deque[float] = deque([config.clutter_level] * 50, maxlen=1000)
+
+    def _threshold(self, linker: Linker, frame: int) -> float:
+        """Acceptance score, shifted by the typical best score of everything but the target."""
+        config = self.config
+        if frame % config.detect_every == 0:
+            others = [score for track, score in linker.latest if track is None or track is not self.chosen]
+            if others:
+                self.clutter.append(max(others))
+                self.level = float(np.median(self.clutter))
+        shift = config.clutter_weight * (self.level - config.clutter_level)
+        return max(config.accept_score + shift, self.peak - config.accept_margin)
 
     def __call__(self, linker: Linker, frame: int) -> tuple[np.ndarray, float] | None:
-        config, best = self.config, None
+        config, best, threshold = self.config, None, self._threshold(linker, frame)
         for track in linker.active:
-            if len(track.frames) < config.min_hits or frame - track.frames[-1] > 2 * config.detect_every:
+            if len(track.frames) < config.min_hits:
                 continue
             if track.summary is None:  # evidence only changes when a detection is added
                 track.summary = track_score(track, config), signature(track)
@@ -145,8 +166,9 @@ class CausalSelector:
                 self.peak, self.reference = score, look
             score += config.self_weight * (float(look @ self.reference) - 1.0)
             if best is None or score > best[1]:
-                best = (track.box, score)
-        if best is None or best[1] < max(config.accept_score, self.peak - config.accept_margin):
+                best = (track.box, score, track)
+        self.chosen = best[2] if best is not None and best[1] >= threshold else None
+        if self.chosen is None:
             return None
         width, height = linker.width, linker.height
         return np.clip(best[0], 0, [width - 1, height - 1, width - 1, height - 1]), best[1]

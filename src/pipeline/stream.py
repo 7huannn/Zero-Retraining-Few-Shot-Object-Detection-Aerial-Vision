@@ -25,7 +25,7 @@ class StreamTracker:
     def __init__(self, config: PipelineConfig, support_dir: Path, first_frame: np.ndarray) -> None:
         self.config = config
         cutouts = SupportSegmenter(config.segmenter_weights).load_dir(support_dir)
-        self.detector, self.matcher = YOLOEDetector(config), MobileCLIP2Matcher(config)
+        self.detector, self.matcher = YOLOEDetector(config), MobileCLIP2Matcher(config, batch=config.top_k)
         backgrounds = [first_frame] * config.num_backgrounds
         self.detector.set_target(cutouts, backgrounds)
         self.matcher.set_target(cutouts, backgrounds)

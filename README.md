@@ -14,23 +14,23 @@ Góc trái là ảnh mẫu, góc phải là vùng phát hiện được phóng t
 | --- | --- | --- | --- | --- |
 | Bản cũ (YOLOE + KCF) | 0,167 | 0,374 | 0,313 | 20,3% |
 | **Offline** (`predict.py`) | **0,687** | 0,904 | 0,932 | 1,5% |
-| **Realtime** (`stream.py`) | **0,581** | 0,784 | 0,876 | 3,3% |
+| **Realtime** (`stream.py`) | **0,629** | 0,859 | 0,880 | 2,9% |
 
 - **ST-IoU**: tổng IoU chia cho số khung hình có nhãn hoặc có dự đoán. Recall và precision tính ở IoU ≥ 0,3. Báo nhầm là tỉ lệ khung hình không có vật nhưng vẫn vẽ hộp.
-- **Trên lớp vật thể chưa thấy**: ST-IoU là **0,660** (offline) và **0,560** (realtime). Bảng trên hơi cao hơn vì tham số được chỉnh trên chính 14 video này; hai số ở đây được đo bằng cách chỉnh lại từ đầu trên 6 lớp rồi chấm lớp còn lại (`scripts/cross_validate.py`).
+- **Trên lớp vật thể chưa thấy**: ST-IoU là **0,684** (offline) và **0,606** (realtime). Bảng trên hơi cao hơn vì tham số được chỉnh trên chính 14 video này; hai số ở đây được đo bằng cách chỉnh lại từ đầu trên 6 lớp rồi chấm lớp còn lại (`scripts/cross_validate.py`).
 - **Bản cũ** được đo trên mỗi khung hình thứ 75 và không có điểm cộng từ tracker, nên chỉ để tham khảo.
-- **Số realtime trong bảng** tính từ đặc trưng đã lưu, chỉ dùng các khung hình quá khứ. Chạy `stream.py` thật trên 4 video đầy đủ cho kết quả tương đương (0,604 so với 0,611).
-- **Tốc độ**: khoảng 60 fps, độ trễ p95 65 ms ở 1024×576 trên RTX 4060 Laptop 8 GB. Video gốc là 25 fps.
+- **Số realtime trong bảng** tính từ đặc trưng đã lưu, chỉ dùng các khung hình quá khứ. Chạy `stream.py` thật trên 4 video đầy đủ cho kết quả tương đương (0,652 so với 0,656).
+- **Tốc độ realtime**: 35–38 fps, độ trễ p95 khoảng 70 ms ở 1024×576 trên RTX 4060 Laptop 8 GB. Video gốc là 25 fps.
 
 ## Cách hoạt động
 
 <p align="center"><img src="assets/pipeline.svg" alt="Sơ đồ pipeline" width="96%"></p>
 
 1. **Tách vật khỏi ảnh mẫu** bằng BiRefNet, rồi dán vào khung hình của video ở cỡ 20–70 px. Nhờ vậy ảnh mẫu trông giống vật khi nhìn từ drone.
-2. **Tìm ứng viên** bằng YOLOE với visual prompt, ở độ phân giải 1280 px, cứ 5 khung hình một lần.
+2. **Tìm ứng viên** bằng YOLOE với visual prompt, ở độ phân giải 1280 px, cứ 5 khung hình một lần (offline) hoặc 2 khung hình một lần (realtime).
 3. **So ứng viên với ảnh mẫu** bằng MobileCLIP2.
 4. **Bù chuyển động camera** bằng optical flow, để nối các phát hiện thành track ngay cả khi vật rất nhỏ.
-5. **Chấp nhận hoặc loại cả track** thay vì từng khung hình. Bước này loại phần lớn báo nhầm lẻ tẻ.
+5. **Chấp nhận hoặc loại cả track** thay vì từng khung hình. Bước này loại phần lớn báo nhầm lẻ tẻ. Ở chế độ realtime, ngưỡng chấp nhận tự điều chỉnh theo nền của video.
 
 ## Cài đặt
 
@@ -75,8 +75,12 @@ data/public_test/samples/<SampleID>/
 **Chấm điểm** trên tập có nhãn (chạy `predict.py --dataset data/train` trước):
 
 ```bash
-python evaluate.py            # offline
-python evaluate.py --causal   # realtime
+# offline
+python evaluate.py
+
+# realtime: cần đặc trưng dày hơn
+python predict.py --dataset data/train --detect-every 2 --features preprocessed_data/train_every2 --output result/train_every2.json
+python evaluate.py --causal --features preprocessed_data/train_every2
 ```
 
 **Test**, không cần GPU hay weights: `python -m pytest tests`

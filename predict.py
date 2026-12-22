@@ -37,10 +37,11 @@ def main() -> int:
     parser.add_argument("--samples", nargs="*", help="Only these sample ids")
     parser.add_argument("--max-frames", type=int, default=0, help="Smoke test: stop early (not cached)")
     parser.add_argument("--yoloe-weights", default=PipelineConfig.yoloe_weights)
+    parser.add_argument("--detect-every", type=int, default=PipelineConfig.detect_every, help="Detector interval in frames; use a new --features folder when changing it")
     parser.add_argument("--device", default="auto")
     args = parser.parse_args()
 
-    config = PipelineConfig(device=args.device, yoloe_weights=args.yoloe_weights)
+    config = PipelineConfig(device=args.device, yoloe_weights=args.yoloe_weights, detect_every=args.detect_every)
     cache = args.features or Path("preprocessed_data") / args.dataset.name
     samples = sorted(p for p in (args.dataset / "samples").iterdir() if (p / "drone_video.mp4").exists())
     if args.samples:
